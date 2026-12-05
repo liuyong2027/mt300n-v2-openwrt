@@ -235,6 +235,12 @@ return view.extend({
 		o.value('global', '全局隧道');
 		o.rmempty = false;
 
+		o = s.option(form.DynamicList, 'direct_ipv4', '直连 IPv4 地址',
+			'每项填写一个 IPv4 地址或 CIDR 网段。匹配的 LAN 流量通过 WAN 直连。');
+		o.datatype = 'or(ip4addr("nomask"),cidr4)';
+		o.placeholder = '192.0.2.1 或 192.0.2.0/24';
+		o.rmempty = true;
+
 		o = s.option(form.Value, 'server', '服务器地址');
 		o.datatype = 'host';
 		o.rmempty = false;

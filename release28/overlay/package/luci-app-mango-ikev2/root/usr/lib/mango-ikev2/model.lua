@@ -64,6 +64,23 @@ local function nft_ifset(names)
     return '{ ' .. table.concat(parts, ', ') .. ' }'
 end
 
+local function direct_prefix(address)
+    assert(type(address) == 'string', 'Invalid direct IPv4 address or prefix')
+    -- LuCI accepts zero-padded octets. Parse them as decimal, just like LuCI.
+    address = address:gsub('%d+', function(part)
+        return #part <= 3 and tostring(tonumber(part)) or part
+    end)
+    assert(M.ip4(address), 'Invalid direct IPv4 address or prefix')
+    local a, b, c, d, prefix = address:match('^(%d+)%.(%d+)%.(%d+)%.(%d+)/?(%d*)$')
+    local bits = tonumber(prefix) or 32
+    local octets = {tonumber(a), tonumber(b), tonumber(c), tonumber(d)}
+    for i, octet in ipairs(octets) do
+        local block = 2 ^ math.min(8, math.max(0, 8 * i - bits))
+        octets[i] = math.floor(octet / block) * block
+    end
+    return string.format('%d.%d.%d.%d/%d', octets[1], octets[2], octets[3], octets[4], bits)
+end
+
 function M.policy(p)
     assert(p.mode == 'direct' or p.mode == 'split' or p.mode == 'global' or p.mode == 'gfw', 'Invalid mode')
     local lans = parse_lans(p.lan_device or 'br-lan')
@@ -71,8 +88,20 @@ function M.policy(p)
     assert(ifid and ifid == math.floor(ifid) and ifid >= 1 and ifid <= 65535, 'Invalid XFRM ifid')
     local mtu = tonumber(p.xfrm_mtu or '1280')
     assert(mtu and mtu == math.floor(mtu) and mtu >= 1280 and mtu <= 1500, 'Invalid XFRM MTU')
-    local bypass = {}
-    for _, ip in ipairs(private) do bypass[#bypass + 1] = ip end
+    local bypass, seen = {}, {}
+    for _, prefix in ipairs(private) do
+        bypass[#bypass + 1] = prefix
+        seen[prefix] = true
+    end
+    local direct_ipv4 = p.direct_ipv4 or {}
+    if type(direct_ipv4) == 'string' then direct_ipv4 = {direct_ipv4} end
+    for _, address in ipairs(direct_ipv4) do
+        local prefix = direct_prefix(address)
+        if not seen[prefix] then
+            bypass[#bypass + 1] = prefix
+            seen[prefix] = true
+        end
+    end
     return {
         enabled = p.enabled == '1' or p.enabled == true,
         mode = p.mode,
