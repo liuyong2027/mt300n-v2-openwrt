@@ -420,7 +420,7 @@ def patch(root):
         package / 'luasrc/model/cbi/shadowsocksr/client-config.lua': patch_hy2_node_editor,
         package / 'po/zh_Hans/ssr-plus.po': patch_hy2_buffer_translation,
         package / 'root/usr/share/shadowsocksr/gen_config.lua': patch_hy2_generator,
-        package / 'Makefile': lambda text: once(text, 'PKG_RELEASE:=1\n', 'PKG_RELEASE:=4\n'),
+        package / 'Makefile': lambda text: once(text, 'PKG_RELEASE:=1\n', 'PKG_RELEASE:=5\n'),
     }
     patched = {path: change(path.read_text(encoding='utf-8')) for path, change in changes.items()}
     for path, text in patched.items():

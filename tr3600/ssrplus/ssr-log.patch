@@ -1,0 +1,237 @@
+--- a/usr/bin/ssr-switch
++++ b/usr/bin/ssr-switch
+@@ -20,6 +20,7 @@
+ probe_socks_port=10800
+ direct_fail_count=0
+ direct_fail_limit=3
++ssr_pending_recovery=0
+ probe_url="$(uci_get_by_type server_subscribe url_test_url)"
+ [ -n "$probe_url" ] || probe_url="https://www.google.com/generate_204"
+ PROBE_INSTANCE_KEY="ssr-switch-probe-local"
+@@ -86,32 +87,60 @@
+ 	probe_http_ok "$code"
+ }
+ 
++ssr_node_label() {
++	uci_get_by_name "$1" alias "$1" | tr -d '[:cntrl:]'
++}
++
++ssr_curl_reason() {
++	case "$1" in
++		0) echo '无有效 HTTP 响应' ;;
++		5|6) echo '域名解析失败' ;;
++		7) echo '无法连接本地 SOCKS' ;;
++		28) echo '超时' ;;
++		35) echo 'TLS 握手失败' ;;
++		52) echo '空响应' ;;
++		55|56) echo '收发数据失败' ;;
++		97) echo 'SOCKS 协商失败' ;;
++		*) echo '请求失败' ;;
++	esac
++}
++
+ check_proxy_via_socks() {
+ 	local try_count
+ 	local code
+ 	local proxy_host
++	local curl_rc
+ 
+ 	try_count="$(uci_get_by_type global switch_try_count 3)"
+ 	for i in $(seq 1 "$try_count"); do
+ 		for proxy_host in "127.0.0.1:$probe_socks_port" "[::1]:$probe_socks_port"; do
++			curl_rc=0
+ 			code="$(curl -k -sS -L -o /dev/null \
+ 				--connect-timeout "$switch_time" \
+ 				--max-time "$switch_time" \
+ 				--socks5-hostname "$proxy_host" \
+ 				-w '%{http_code}' \
+-				"$probe_url" 2>/dev/null || true)"
+-			probe_http_ok "$code" && return 0
++				"$probe_url" 2>/dev/null)" || curl_rc=$?
++			if probe_http_ok "$code"; then
++				ssr_probe_result="HTTP $code"
++				return 0
++			fi
++			# A refused IPv6 loopback must not hide the actual proxy error.
++			if [ "$curl_rc" != 7 ] || [ -z "$ssr_probe_result" ]; then
++				ssr_probe_result="$(ssr_curl_reason "$curl_rc") (curl $curl_rc)"
++			fi
+ 		done
+ 		sleep 1
+ 	done
+ 	return 1
+ }
+ 
+-test_proxy() {
++ssr_test_proxy_inner() {
+ 	local sid="$1"
+ 	[ "$(uci_get_by_name "$sid" type)" = "clash" ] && return 1
+ 	[ "$(uci_get_by_name "$sid" type)" = "tuic" ] && return 1
+ 	start_probe_socks "$sid" || {
++		ssr_probe_result="临时代理启动失败"
+ 		cleanup_probe_socks
+ 		return 1
+ 	}
+@@ -119,6 +148,18 @@
+ 	local ret=$?
+ 	cleanup_probe_socks
+ 	return $ret
++}
++
++test_proxy() {
++	local sid="$1" t0 elapsed rc state ssr_probe_result=""
++	t0=$(date +%s)
++	rc=0
++	ssr_test_proxy_inner "$sid" || rc=$?
++	elapsed=$(($(date +%s) - t0))
++	state="通过"
++	[ "$rc" = 0 ] || state="失败"
++	echolog "探测 $(ssr_node_label "$sid") [$sid] $state，${ssr_probe_result:-未取得响应}，耗时 ${elapsed}s"
++	return "$rc"
+ }
+ 
+ search_proxy() {
+@@ -129,6 +170,7 @@
+ 	[ "$sid" = "$CURRENT_SERVER" ] && return 1
+ 	[ "$ENABLE_SERVER" != "nil" ] && return 0
+ 
++	ssr_tested=$((ssr_tested + 1))
+ 	if test_proxy "$sid"; then
+ 		ENABLE_SERVER="$sid"
+ 		return 0
+@@ -137,6 +179,7 @@
+ }
+ 
+ select_proxy() {
++	ssr_tested=0
+ 	config_load "$NAME"
+ 	ENABLE_SERVER="nil"
+ 	config_foreach search_proxy servers
+@@ -188,6 +231,10 @@
+ 	CURRENT_SERVER="$DEFAULT_SERVER"
+ 
+ 	if check_direct_probe; then
++		if [ "$ssr_pending_recovery" = 1 ]; then
++			echolog "路由器连通性检测恢复，当前节点 $(ssr_node_label "$CURRENT_SERVER")"
++			ssr_pending_recovery=0
++		fi
+ 		direct_fail_count=0
+ 		return 0
+ 	fi
+@@ -200,15 +247,16 @@
+ 		return 0
+ 	fi
+ 
+-	echolog "Current server error, try to switch another server."
++	ssr_pending_recovery=1
++	echolog "路由器检测连续失败 $direct_fail_limit 次，主节点复检失败，开始检查备用节点"
+ 	select_proxy
+ 	if [ "$ENABLE_SERVER" != "nil" ]; then
+ 		CURRENT_SERVER="$ENABLE_SERVER"
+ 		switch_proxy "$CURRENT_SERVER"
+-		echolog "Switch to $(uci_get_by_name "$CURRENT_SERVER" alias) proxy!"
++		echolog "已检查 $ssr_tested 个备选，已请求切换到 $(ssr_node_label "$CURRENT_SERVER") [$CURRENT_SERVER]"
+ 	else
+ 		switch_proxy "$CURRENT_SERVER"
+-		echolog "Try restart current server."
++		echolog "已检查 $ssr_tested 个备选，均未通过，已请求重启原节点 $(ssr_node_label "$CURRENT_SERVER") [$CURRENT_SERVER]"
+ 	fi
+ 	return 0
+ }
+--- a/usr/bin/ssr-rules
++++ b/usr/bin/ssr-rules
+@@ -17,13 +17,13 @@
+ 		nftables)
+ 			USE_NFT=1  
+ 			NFT="nft"
+-			echolog "ssr-rules: Using nftables"
++			case "$1" in -C|-A) : ;; *) echolog "ssr-rules: Using nftables" ;; esac
+ 			;;
+ 		iptables)
+ 			USE_NFT=0
+ 			IPT="iptables -t nat"        # alias of iptables TCP
+ 			ipt="iptables -t mangle"     # alias of iptables UDP
+-			echolog "ssr-rules: Using iptables"
++			case "$1" in -C|-A) : ;; *) echolog "ssr-rules: Using iptables" ;; esac
+ 			;;
+ 		*)
+ 			echolog "ERROR: No supported firewall backend"
+@@ -34,7 +34,7 @@
+ }
+ 
+ # Initialize firewall detection
+-detect_firewall
++detect_firewall "$1"
+ 
+ TAG="_SS_SPEC_RULE_"                                  # comment tag
+ 
+@@ -1316,7 +1316,7 @@
+ 			if [ -x "/usr/bin/ssr-rules" ]; then
+ 				# -C returns 0 if rules are OK, non-zero if need update
+ 				if /usr/bin/ssr-rules -C >/dev/null 2>&1; then
+-					logger -t ssr-rules[daemon] "Rules status OK, no update needed"
++					: # Healthy periodic checks stay silent.
+ 				else
+ 					logger -t ssr-rules[daemon] "Rules changed or missing, updating persistence"
+ 					if /usr/bin/ssr-rules -P >/dev/null 2>&1; then
+--- a/etc/init.d/shadowsocksr
++++ b/etc/init.d/shadowsocksr
+@@ -831,18 +831,30 @@
+ 	echo "$ip"
+ }
+ 
++# Serialize plugin log writers. Keep the newest 800 lines after overflow.
++ssr_log_write() (
++	umask 077
++	exec 9>>/var/lock/ssrplus-log.lock || exit 1
++	flock -x -w 2 9 || exit 1
++	if [ "$#" -gt 0 ]; then
++		printf '%s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG_FILE" || exit 1
++	fi
++	[ -f "$LOG_FILE" ] || exit 0
++	[ "$(wc -l <"$LOG_FILE")" -gt 1000 ] || exit 0
++	tmp_log=$(mktemp "$LOG_FILE.XXXXXX") || exit 1
++	if tail -n 800 "$LOG_FILE" >"$tmp_log" && [ "$(wc -l <"$tmp_log")" -eq 800 ]; then
++		mv -f "$tmp_log" "$LOG_FILE" && exit 0
++	fi
++	rm -f "$tmp_log"
++	exit 1
++)
++
+ clean_log() {
+-	local logsnum
+-	logsnum=$(wc -l < "$LOG_FILE" 2>/dev/null)
+-	[ "$logsnum" -gt 1000 ] && {
+-		echo "$(date "+%Y-%m-%d %H:%M:%S") 日志文件过长，清空处理！" >"$LOG_FILE"
+-	}
++	ssr_log_write || logger -t ssrplus "Log rotation failed"
+ }
+ 
+ echolog() {
+-	local d
+-	d="$(date "+%Y-%m-%d %H:%M:%S")"
+-	echo "$d: $*" >>"$LOG_FILE"
++	ssr_log_write "$*" || logger -t ssrplus "Log write or rotation failed"
+ }
+ 
+ add_cron() {
+@@ -1963,7 +1975,9 @@
+ 			if [ -n "$xray_bin" ]; then
+ 				gen_config_file "$LOCAL_SERVER" "$type" 4 0 "$local_port"
+ 				ln_start_bin "$(first_type xray)" v2ray run -c "$local_config_file"
+-				echolog "Global_Socks5:$($(first_type xray) version | head -1) Started!"
++				if [ "${SSR_SWITCH_PROBE:-0}" != 1 ]; then
++					echolog "Global_Socks5:Xray Started!"
++				fi
+ 			else
+ 				# Xray 不存在但 Mihomo 存在，回退到 Mihomo（当 enable_mihomo=0 时）
+ 				if start_v2ray_with_mihomo "$LOCAL_SERVER" "$local_port" "$local_port" "$instance_key" "socks" "v2ray-local" "Global_Socks5"; then
+@@ -2391,7 +2405,7 @@
+ 			if [ -n "$xray_bin" ]; then
+ 				gen_config_file "$GLOBAL_SERVER" "$type" 1 "$tcp_port" "$socks_port"
+ 				ln_start_bin "$(first_type xray)" v2ray run -c "$tcp_config_file"
+-				echolog "Main node:$($(first_type xray) version | head -1) Started!"
++				echolog "主节点 $GLOBAL_SERVER 启动 Xray $("$xray_bin" version | awk 'NR==1 {print $2}')"
+ 			else
+ 				# Xray 不存在但 Mihomo 存在，回退到 Mihomo（当 enable_mihomo=0 时）
+ 				if start_v2ray_with_mihomo "$GLOBAL_SERVER" "$tcp_port" "$socks_port" "$GLOBAL_SERVER" "redir" "ssr-retcp" "Main node"; then

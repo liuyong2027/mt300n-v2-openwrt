@@ -1,4 +1,4 @@
-"""Fail early on real namespace tests using the released TR3600 1.3.5 ARM64 core.
+"""Fail early on real namespace tests using the released TR3600 1.3.6 ARM64 core.
 
 Final verification repeats the tests against the new packed image. This step
 only avoids a full toolchain rebuild before catching runtime integration bugs.
@@ -15,8 +15,8 @@ import tempfile
 
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[1]
-BASELINE_TAG='tr3600-v1.3.5'
-BASELINE_BIN_SHA='de3cb8c59d35a7645d2be3e0b283310ff9965d8fe37642009dcbe2a287e70afd'
+BASELINE_TAG='tr3600-v1.3.6'
+BASELINE_BIN_SHA='9d10a39e574e5d86350c7ff242be74a315ceba5baf1b6d5d69dc77698b5cfd5c'
 
 def run(*args,**kw):return subprocess.run(args,check=True,**kw)
 def load(name):
@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory(prefix='unified-preflight-',dir='/tmp') as tmp:
     root=tmp/'rootfs'
     run('sudo','unsquashfs','-no-progress','-d',str(root),str(squash))
     run('sudo','chown','-hR',str(os.getuid())+':'+str(os.getgid()),str(root))
-    assert (root/'etc/cudy-release').read_text().strip()=='tr3600-ssrplus-ikev2-1.3.5'
+    assert (root/'etc/cudy-release').read_text().strip()=='tr3600-ssrplus-ikev2-1.3.6'
+    run('python3',str(HERE/'ssr_log.py'),'--apply',str(root))
     core_sha=hashlib.sha256((root/'usr/bin/xray').read_bytes()).hexdigest()
     # Build the new runtime exactly as the firmware source preparation does.
     run('python3',str(HERE/'profile.py'))
@@ -80,6 +81,6 @@ with tempfile.TemporaryDirectory(prefix='unified-preflight-',dir='/tmp') as tmp:
     run('python3',str(HERE/'test_unified_ss_packed.py'),'--root',str(root),
         '--report',str(REPO/'reports/unified-ss-preflight.json'),'--qemu',str(executable))
     assert core_sha==hashlib.sha256((root/'usr/bin/xray').read_bytes()).hexdigest()
-    (REPO/'reports/preflight-provenance.json').write_text(json.dumps({'baseline_run':44903814518,
+    (REPO/'reports/preflight-provenance.json').write_text(json.dumps({'baseline_run':46110479842,
         'baseline_release':BASELINE_TAG,'baseline_image_sha256':BASELINE_BIN_SHA,'baseline_xray_sha256':core_sha,
         'runtime_source':'current commit','new_image_verified':False,'router_changed':False},indent=2)+'\n')

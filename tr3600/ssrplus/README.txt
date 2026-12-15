@@ -1,8 +1,14 @@
-Cudy TR3600 V1.0 / R126 - SSR Plus+ and IKEv2 1.3.6 candidate
-Based on the tr3600-v1.3.5 device and application recipe.
+Cudy TR3600 V1.0 / R126 - SSR Plus+ and IKEv2 1.3.7 candidate
+Based on the tr3600-v1.3.6 device and application recipe.
 
 The candidate is awaiting hardware acceptance. Its internal version is
-tr3600-ssrplus-ikev2-1.3.6. Use SHA256SUMS to identify the exact checked image.
+tr3600-ssrplus-ikev2-1.3.7. Use SHA256SUMS to identify the exact checked image.
+
+SSR Plus+ keeps the newest 800 lines once its log exceeds 1000 lines.
+Routine successful firewall checks and temporary Xray startup messages
+are silent. Failed connectivity checks trigger the existing retry policy.
+The log records each tested node, result and duration, the requested
+switch or restart, and recovery on the next successful router check.
 
 To tune an Xray Hysteria2 node, open SSR Plus+ > Node List and edit the node.
 UDP Receive Buffer and UDP Send Buffer each accept a request from 1 to 16 MiB.
