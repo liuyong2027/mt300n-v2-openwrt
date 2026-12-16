@@ -64,10 +64,10 @@ net.ipv4.tcp_congestion_control = bbr
         self.assertIn('patch-ssr.py',prepare)
         self.assertLess(prepare.index('unify-ss.py'),prepare.index('ssr_log.py'))
         release=(self.tree/'files/etc/cudy-release').read_text().strip()
-        self.assertEqual(release,'tr3600-ssrplus-ikev2-1.3.7')
+        self.assertEqual(release,'tr3600-ssrplus-ikev2-1.3.8')
         source=json.loads((self.tree/'reports/ssrplus-source.json').read_text())
-        field_fixes=['wifi_apply','usb_selection','server_table_alignment','bulk_delete_no_reload','probe_mobile_toolbar','ikev2_dual_stack','ikev2_vip_probe_before_ok','ikev2_rekey_watchdog','exfat_unlabeled','ikev2_connecting_grace','isp_dns','ikev2_eap_creds','ikev2_ssr_lock','ssr_lifecycle_serialization','ssr_ucitrack_single_apply','ssr_nft_snapshot_validation','samba_actual_file_type','hy2_per_node_udp_buffers','ikev2_per_peer_udp_ports','ikev2_generic_root_ca','ssr_log_rotation_and_probe_results']
-        self.assertEqual(source['firmware_version'],'1.3.7')
+        field_fixes=['wifi_apply','usb_selection','server_table_alignment','bulk_delete_no_reload','probe_mobile_toolbar','ikev2_dual_stack','ikev2_vip_probe_before_ok','ikev2_rekey_watchdog','exfat_unlabeled','ikev2_connecting_grace','isp_dns','ikev2_eap_creds','ikev2_ssr_lock','ssr_lifecycle_serialization','ssr_ucitrack_single_apply','ssr_nft_snapshot_validation','samba_actual_file_type','hy2_per_node_udp_buffers','ikev2_per_peer_udp_ports','ikev2_generic_root_ca','ssr_log_rotation_and_probe_results','ssr_fw4_restore_diagnostics','ssr_node_log_labels','ssr_subscription_log_append']
+        self.assertEqual(source['firmware_version'],'1.3.8')
         self.assertEqual(source['candidate_revision'],1)
         self.assertEqual(source['integrated_field_fixes'],field_fixes)
         self.assertIn('PKG_RELEASE 2', source['fstools'])

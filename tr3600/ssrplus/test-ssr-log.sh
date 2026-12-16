@@ -22,7 +22,10 @@ echolog latest
 [ "$(head -1 "$LOG_FILE")" = 202 ]
 tail -1 "$LOG_FILE" | grep -q ' latest$'
 if grep -Fq 'Rules status OK, no update needed' "$rules"; then exit 1; fi
-grep -Fq 'case "$1" in -C|-A) :' "$rules"
+if grep -Fq 'ssr-rules: Using ' "$rules"; then exit 1; fi
+grep -Fq '主节点 $(ssr_node_label "$GLOBAL_SERVER") 启动 Xray' "$init"
+grep -Fq 'ssrplusupdate.sh >>$LOG_FILE' "$init"
+if grep -Fq 'ssrplusupdate.sh >$LOG_FILE' "$init"; then exit 1; fi
 grep -Fq 'if [ "${SSR_SWITCH_PROBE:-0}" != 1 ]; then' "$init"
 LOG_FILE=$stage/probes
 NAME=shadowsocksr
@@ -71,4 +74,14 @@ run_once; run_once; run_once
 [ "$ssr_tested" = 1 ]
 grep -q 'curl 35' "$LOG_FILE"
 grep -q 'HTTP 204' "$LOG_FILE"
+uci_get_by_name() {
+    case "$1" in
+        named) printf '🇯🇵 日本01 CloudFront\r\n' ;;
+        empty) printf '\n' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+[ "$(ssr_node_label named)" = '🇯🇵 日本01 CloudFront [named]' ]
+[ "$(ssr_node_label empty)" = empty ]
+[ "$(ssr_node_label same)" = same ]
 echo 'PASS SSR log rotation, quiet checks, all failed, recovery and first working backup'

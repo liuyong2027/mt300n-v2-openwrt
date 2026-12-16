@@ -1,0 +1,194 @@
+--- a/etc/init.d/shadowsocksr
++++ b/etc/init.d/shadowsocksr
+@@ -849,6 +849,17 @@
+ 	exit 1
+ )
+ 
++ssr_node_label() {
++	local label
++	# BusyBox tr can treat named character classes as literal letters.
++	label=$(uci_get_by_name "$1" alias "" | LC_ALL=C tr -d '\000-\037\177')
++	if [ -n "$label" ] && [ "$label" != "$1" ]; then
++		printf '%s [%s]' "$label" "$1"
++	else
++		printf '%s' "$1"
++	fi
++}
++
+ clean_log() {
+ 	ssr_log_write || logger -t ssrplus "Log rotation failed"
+ }
+@@ -864,7 +875,7 @@
+ 		if [ "$(uci_get_by_type server_subscribe config_auto_update_mode 0)" = "1" ]; then
+ 			echo "* * * * * /usr/share/shadowsocksr/ssrplusupdate.sh loop >>$LOG_FILE 2>&1" >>"$CRON_FILE"
+ 		else
+-			echo "$(uci_get_by_type server_subscribe auto_update_min_time) $(uci_get_by_type server_subscribe auto_update_day_time) * * $(uci_get_by_type server_subscribe auto_update_week_time) /usr/share/shadowsocksr/ssrplusupdate.sh >$LOG_FILE" >>"$CRON_FILE"
++			echo "$(uci_get_by_type server_subscribe auto_update_min_time) $(uci_get_by_type server_subscribe auto_update_day_time) * * $(uci_get_by_type server_subscribe auto_update_week_time) /usr/share/shadowsocksr/ssrplusupdate.sh >>$LOG_FILE" >>"$CRON_FILE"
+ 		fi
+ 	fi
+ 	crontab "$CRON_FILE"
+@@ -2405,7 +2416,7 @@
+ 			if [ -n "$xray_bin" ]; then
+ 				gen_config_file "$GLOBAL_SERVER" "$type" 1 "$tcp_port" "$socks_port"
+ 				ln_start_bin "$(first_type xray)" v2ray run -c "$tcp_config_file"
+-				echolog "主节点 $GLOBAL_SERVER 启动 Xray $("$xray_bin" version | awk 'NR==1 {print $2}')"
++				echolog "主节点 $(ssr_node_label "$GLOBAL_SERVER") 启动 Xray $("$xray_bin" version | awk 'NR==1 {print $2}')"
+ 			else
+ 				# Xray 不存在但 Mihomo 存在，回退到 Mihomo（当 enable_mihomo=0 时）
+ 				if start_v2ray_with_mihomo "$GLOBAL_SERVER" "$tcp_port" "$socks_port" "$GLOBAL_SERVER" "redir" "ssr-retcp" "Main node"; then
+--- a/usr/bin/ssr-rules
++++ b/usr/bin/ssr-rules
+@@ -17,13 +17,11 @@
+ 		nftables)
+ 			USE_NFT=1  
+ 			NFT="nft"
+-			case "$1" in -C|-A) : ;; *) echolog "ssr-rules: Using nftables" ;; esac
+ 			;;
+ 		iptables)
+ 			USE_NFT=0
+ 			IPT="iptables -t nat"        # alias of iptables TCP
+ 			ipt="iptables -t mangle"     # alias of iptables UDP
+-			case "$1" in -C|-A) : ;; *) echolog "ssr-rules: Using iptables" ;; esac
+ 			;;
+ 		*)
+ 			echolog "ERROR: No supported firewall backend"
+@@ -34,7 +32,7 @@
+ }
+ 
+ # Initialize firewall detection
+-detect_firewall "$1"
++detect_firewall
+ 
+ TAG="_SS_SPEC_RULE_"                                  # comment tag
+ 
+@@ -1225,7 +1223,7 @@
+         1|2) tproxy=1 ;;
+         *) tproxy=0 ;;
+     esac
+-    awk -v output="$output" -v tproxy="$tproxy" '
++    awk -v output="$output" -v tproxy="$tproxy" -v explain="${2:-0}" '
+         $1 == "table" {
+             inet_table = ($2 == "inet" && $3 == "ss_spec")
+             mangle_table = ($2 == "ip" && $3 == "ss_spec_mangle")
+@@ -1245,9 +1243,16 @@
+         mangle_table && chain == "ss_spec_tproxy" &&
+             $0 ~ /[[:space:]]tproxy[[:space:]]/ { tproxy_rule = 1 }
+         END {
+-            exit !(prerouting && access && redirect &&
+-                ((output != 1 && output != 2) || outbound) &&
+-                ((!tproxy && !mangle_seen) || (mangle_hook && tproxy_rule)))
++            if (!prerouting) missing = missing " ss_spec_prerouting/hook"
++            if (!access) missing = missing " ss_spec_wan_ac"
++            if (!redirect) missing = missing " ss_spec_wan_fw"
++            if ((output == 1 || output == 2) && !outbound) missing = missing " ss_spec_output/hook"
++            if (tproxy || mangle_seen) {
++                if (!mangle_hook) missing = missing " ss_spec_mangle/prerouting"
++                if (!tproxy_rule) missing = missing " ss_spec_tproxy/tproxy"
++            }
++            if (explain && length(missing)) print "快照缺少" missing
++            exit (length(missing) != 0)
+         }
+     ' "$1"
+ }
+@@ -1282,18 +1287,43 @@
+ 
+ # Called by the generated fw4 include under the same rule lock as flush and
+ # persist. Keep the live rules when the snapshot is absent or incomplete.
++ssr_reload_error() {
++    echolog "ssr-rules: 防火墙规则恢复失败，$*"
++}
++
+ reload_nft_snapshot() {
+-    [ -f "$NFTABLES_RULES_FILE" ] || return 0
+-    if ! valid_nft_snapshot "$NFTABLES_RULES_FILE"; then
++    local reason rc
++    if [ "$USE_NFT" != 1 ]; then
++        ssr_reload_error "nftables 后端不可用"
++        return 1
++    fi
++    if [ ! -f "$NFTABLES_RULES_FILE" ]; then
++        # Missing snapshots were a no-op in the original fw4 include.
++        ssr_reload_error "未找到规则快照 $NFTABLES_RULES_FILE，跳过加载"
++        return 0
++    fi
++    if [ ! -r "$NFTABLES_RULES_FILE" ]; then
++        ssr_reload_error "无法读取规则快照 $NFTABLES_RULES_FILE"
++        return 1
++    fi
++    if ! reason=$(valid_nft_snapshot "$NFTABLES_RULES_FILE" 1); then
++        ssr_reload_error "${reason:-读取或校验规则快照出错}"
+         rm -f "$NFTABLES_RULES_FILE"
+         return 1
+     fi
+     # Apply the deletes and replacement as one nft transaction.
+-    {
++    reason=$({
+         printf '%s\n' 'destroy table inet ss_spec' 'destroy table ip ss_spec' \
+             'destroy table ip ss_spec_mangle'
+         cat "$NFTABLES_RULES_FILE"
+-    } | "$NFT" -f -
++    } | "$NFT" -f - 2>&1) && return 0
++    rc=$?
++    if [ "$rc" -ne 0 ]; then
++        # Keep the diagnostic, not a dump of the rules or LuCI markup.
++        reason=$(printf '%s\n' "$reason" | awk 'NR==1 {s=$0} /Error:/ {s=$0; exit} END {gsub(/[[:cntrl:]<>&]/," ",s); print substr(s,1,240)}')
++        ssr_reload_error "nft 返回 $rc，${reason:-未提供错误详情}"
++    fi
++    return "$rc"
+ }
+ 
+ # Auto-update daemon
+@@ -1552,9 +1582,17 @@
+ done
+ 
+ # Standalone -P, -f, and firewall reloads also share this transaction lock.
+-mkdir -p /var/lock || exit 1
++mkdir -p /var/lock || {
++	[ "$RELOAD_SNAPSHOT" = 1 ] && ssr_reload_error "无法创建 /var/lock"
++	exit 1
++}
++if [ "$RELOAD_SNAPSHOT" = 1 ] && ! ( : >>/var/lock/ssrplus-rules.lock ); then
++	ssr_reload_error "无法打开规则锁 ssrplus-rules.lock"
++	exit 1
++fi
+ exec 7>>/var/lock/ssrplus-rules.lock || exit 1
+ if ! flock -x -w 120 7; then
++	[ "$RELOAD_SNAPSHOT" = 1 ] && ssr_reload_error "获取规则锁失败或等待超时（上限 120 秒）"
+ 	loger 3 "Timed out waiting for the SSR rules lock"
+ 	exit 1
+ fi
+--- a/usr/bin/ssr-switch
++++ b/usr/bin/ssr-switch
+@@ -85,10 +85,6 @@
+ 		-w '%{http_code}' \
+ 		"$probe_url" 2>/dev/null || true)"
+ 	probe_http_ok "$code"
+-}
+-
+-ssr_node_label() {
+-	uci_get_by_name "$1" alias "$1" | tr -d '[:cntrl:]'
+ }
+ 
+ ssr_curl_reason() {
+@@ -158,7 +154,7 @@
+ 	elapsed=$(($(date +%s) - t0))
+ 	state="通过"
+ 	[ "$rc" = 0 ] || state="失败"
+-	echolog "探测 $(ssr_node_label "$sid") [$sid] $state，${ssr_probe_result:-未取得响应}，耗时 ${elapsed}s"
++	echolog "探测 $(ssr_node_label "$sid") $state，${ssr_probe_result:-未取得响应}，耗时 ${elapsed}s"
+ 	return "$rc"
+ }
+ 
+@@ -253,10 +249,10 @@
+ 	if [ "$ENABLE_SERVER" != "nil" ]; then
+ 		CURRENT_SERVER="$ENABLE_SERVER"
+ 		switch_proxy "$CURRENT_SERVER"
+-		echolog "已检查 $ssr_tested 个备选，已请求切换到 $(ssr_node_label "$CURRENT_SERVER") [$CURRENT_SERVER]"
++		echolog "已检查 $ssr_tested 个备选，已请求切换到 $(ssr_node_label "$CURRENT_SERVER")"
+ 	else
+ 		switch_proxy "$CURRENT_SERVER"
+-		echolog "已检查 $ssr_tested 个备选，均未通过，已请求重启原节点 $(ssr_node_label "$CURRENT_SERVER") [$CURRENT_SERVER]"
++		echolog "已检查 $ssr_tested 个备选，均未通过，已请求重启原节点 $(ssr_node_label "$CURRENT_SERVER")"
+ 	fi
+ 	return 0
+ }

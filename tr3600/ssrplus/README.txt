@@ -1,10 +1,12 @@
-Cudy TR3600 V1.0 / R126 - SSR Plus+ and IKEv2 1.3.7 candidate
-Based on the tr3600-v1.3.6 device and application recipe.
+Cudy TR3600 V1.0 / R126 - SSR Plus+ and IKEv2 1.3.8 candidate
+Based on the tr3600-v1.3.7 device and application recipe.
 
 The candidate is awaiting hardware acceptance. Its internal version is
-tr3600-ssrplus-ikev2-1.3.7. Use SHA256SUMS to identify the exact checked image.
+tr3600-ssrplus-ikev2-1.3.8. Use SHA256SUMS to identify the exact checked image.
 
 SSR Plus+ keeps the newest 800 lines once its log exceeds 1000 lines.
+Subscription updates append to the log. Xray startup and switch entries
+show the node alias and ID. Firewall restores report errors only.
 Routine successful firewall checks and temporary Xray startup messages
 are silent. Failed connectivity checks trigger the existing retry policy.
 The log records each tested node, result and duration, the requested
