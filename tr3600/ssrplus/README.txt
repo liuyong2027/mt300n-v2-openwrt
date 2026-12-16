@@ -1,6 +1,11 @@
 Cudy TR3600 V1.0 / R126 - SSR Plus+ and IKEv2 1.3.8 candidate
 Based on the tr3600-v1.3.7 device and application recipe.
 
+Runtime preflight uses the SHA-256-verified 1.3.6 ARM64 image. Both preflight
+and the source build apply ssr-log.patch and ssr-log-1.3.8.patch in order,
+checking the intermediate and final script hashes. No 1.3.7 release asset
+is required. The firmware build still uses the pinned OpenWrt and feed sources.
+
 The candidate is awaiting hardware acceptance. Its internal version is
 tr3600-ssrplus-ikev2-1.3.8. Use SHA256SUMS to identify the exact checked image.
 

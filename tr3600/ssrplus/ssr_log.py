@@ -73,16 +73,16 @@ def verify_logs(root, luci=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--apply', type=Path, required=True)
-    parser.add_argument('--from-137', action='store_true')
+    parser.add_argument('--packed', action='store_true',
+                        help='Use the installed LuCI path in an unpacked baseline image')
     args = parser.parse_args()
     root = args.apply.resolve()
-    if not args.from_137:
-        check(root, BEFORE)
-        subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1',
-                        '-i', HERE / 'ssr-log.patch'], cwd=root, check=True)
+    check(root, BEFORE)
+    subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                    '-i', HERE / 'ssr-log.patch'], cwd=root, check=True)
     check(root, V137)
     subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1',
                     '-i', HERE / 'ssr-log-1.3.8.patch'], cwd=root, check=True)
-    luci = root / 'usr/lib/lua/luci' if args.from_137 else root.parent / 'luasrc'
+    luci = root / 'usr/lib/lua/luci' if args.packed else root.parent / 'luasrc'
     patch_subscription(root, luci)
     verify_logs(root, luci)
